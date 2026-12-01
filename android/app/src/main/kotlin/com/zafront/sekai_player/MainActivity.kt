@@ -3,13 +3,21 @@ package com.zafront.sekai_player
 import android.app.PictureInPictureParams
 import android.content.Intent
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.Rational
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.ByteArrayOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
     private val channelName = "sekai_player/native"
+    private val httpExecutor = Executors.newCachedThreadPool()
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -44,6 +52,68 @@ class MainActivity : FlutterActivity() {
                     "stopForegroundAudio" -> {
                         stopService(Intent(this, AudioPlaybackService::class.java))
                         result.success(true)
+                    }
+                    "httpRequest" -> {
+                        val method = call.argument<String>("method") ?: "GET"
+                        val urlStr = call.argument<String>("url") ?: ""
+                        @Suppress("UNCHECKED_CAST")
+                        val headers = call.argument<Map<String, String>>("headers") ?: emptyMap()
+                        val body = call.argument<String>("body")
+                        val timeoutMs = call.argument<Int>("timeoutMs") ?: 20000
+
+                        httpExecutor.execute {
+                            try {
+                                val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                                    requestMethod = method
+                                    connectTimeout = timeoutMs
+                                    readTimeout = timeoutMs
+                                    instanceFollowRedirects = true
+                                    doInput = true
+                                    for ((k, v) in headers) {
+                                        setRequestProperty(k, v)
+                                    }
+                                    if (body != null && (method == "POST" || method == "PUT")) {
+                                        doOutput = true
+                                        outputStream.use { os ->
+                                            os.write(body.toByteArray(Charsets.UTF_8))
+                                        }
+                                    }
+                                }
+                                val code = conn.responseCode
+                                val stream = if (code in 200..399) conn.inputStream else conn.errorStream
+                                val bytes = if (stream != null) {
+                                    stream.use { input ->
+                                        val out = ByteArrayOutputStream()
+                                        val buf = ByteArray(8192)
+                                        var n: Int
+                                        while (input.read(buf).also { n = it } != -1) {
+                                            out.write(buf, 0, n)
+                                        }
+                                        out.toByteArray()
+                                    }
+                                } else {
+                                    ByteArray(0)
+                                }
+                                val location = conn.getHeaderField("Location")
+                                val finalUrl = conn.url?.toString() ?: urlStr
+                                conn.disconnect()
+
+                                mainHandler.post {
+                                    result.success(
+                                        mapOf(
+                                            "statusCode" to code,
+                                            "bodyBytes" to bytes,
+                                            "location" to location,
+                                            "finalUrl" to finalUrl
+                                        )
+                                    )
+                                }
+                            } catch (e: Exception) {
+                                mainHandler.post {
+                                    result.error("HTTP_ERROR", "${e.javaClass.simpleName}: ${e.message}", null)
+                                }
+                            }
+                        }
                     }
                     else -> result.notImplemented()
                 }

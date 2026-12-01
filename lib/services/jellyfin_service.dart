@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import '../models/pjsk_data.dart';
 
@@ -27,10 +28,75 @@ class JellyfinSession {
   }
 }
 
+class _HttpResult {
+  final int statusCode;
+  final Uint8List bodyBytes;
+  final String? location;
+  final String? finalUrl;
+
+  const _HttpResult({
+    required this.statusCode,
+    required this.bodyBytes,
+    this.location,
+    this.finalUrl,
+  });
+
+  String get body => utf8.decode(bodyBytes, allowMalformed: true);
+}
+
 class JellyfinService {
+  static const MethodChannel _nativeChannel = MethodChannel('sekai_player/native');
   final http.Client _client;
 
   JellyfinService({http.Client? client}) : _client = client ?? http.Client();
+
+  Future<_HttpResult> _request(
+    String method,
+    Uri uri, {
+    required Map<String, String> headers,
+    String? body,
+    Duration timeout = const Duration(seconds: 20),
+  }) async {
+    if (Platform.isAndroid) {
+      try {
+        final raw = await _nativeChannel.invokeMethod<Map<Object?, Object?>>(
+          'httpRequest',
+          {
+            'method': method,
+            'url': uri.toString(),
+            'headers': headers,
+            'body': body,
+            'timeoutMs': timeout.inMilliseconds,
+          },
+        );
+        if (raw != null) {
+          return _HttpResult(
+            statusCode: (raw['statusCode'] as num).toInt(),
+            bodyBytes: (raw['bodyBytes'] as Uint8List?) ?? Uint8List(0),
+            location: raw['location'] as String?,
+            finalUrl: raw['finalUrl'] as String?,
+          );
+        }
+      } on MissingPluginException {
+        // Fallback to Dart http client in unit tests
+      } on PlatformException catch (e) {
+        throw Exception('${e.message ?? e.code} [$uri]');
+      }
+    }
+
+    final http.Response resp;
+    if (method == 'POST') {
+      resp = await _client.post(uri, headers: headers, body: body).timeout(timeout);
+    } else {
+      resp = await _client.get(uri, headers: headers).timeout(timeout);
+    }
+    return _HttpResult(
+      statusCode: resp.statusCode,
+      bodyBytes: resp.bodyBytes,
+      location: resp.headers['location'],
+      finalUrl: uri.toString(),
+    );
+  }
 
   Map<String, String> _authHeaders({String? token}) {
     final device = Platform.isAndroid ? 'Android' : 'Linux';
@@ -66,22 +132,35 @@ class JellyfinService {
       'Pw': password,
     });
 
-    http.Response resp = await _client
-        .post(uri, headers: _authHeaders(), body: payload)
-        .timeout(const Duration(seconds: 15));
+    _HttpResult resp;
+    try {
+      resp = await _request('POST', uri, headers: _authHeaders(), body: payload);
+    } catch (firstError) {
+      // If user typed https:// on Jellyfin's plain HTTP port 8096, automatically fall back to http://
+      if (base.startsWith('https://') && base.contains(':8096')) {
+        base = base.replaceFirst('https://', 'http://');
+        uri = Uri.parse('$base/Users/AuthenticateByName');
+        resp = await _request('POST', uri, headers: _authHeaders(), body: payload);
+      } else {
+        rethrow;
+      }
+    }
 
     // Follow 301/302/307/308 redirects (e.g. HTTP -> HTTPS reverse proxy)
     if (resp.statusCode == 301 ||
         resp.statusCode == 302 ||
         resp.statusCode == 307 ||
         resp.statusCode == 308) {
-      final loc = resp.headers['location'];
+      final loc = resp.location;
       if (loc != null && loc.isNotEmpty) {
         final redirected = uri.resolve(loc);
         base = '${redirected.scheme}://${redirected.authority}';
-        resp = await _client
-            .post(redirected, headers: _authHeaders(), body: payload)
-            .timeout(const Duration(seconds: 15));
+        resp = await _request('POST', redirected, headers: _authHeaders(), body: payload);
+      }
+    } else if (resp.finalUrl != null && resp.finalUrl!.isNotEmpty) {
+      final finalUri = Uri.tryParse(resp.finalUrl!);
+      if (finalUri != null && finalUri.hasAuthority) {
+        base = '${finalUri.scheme}://${finalUri.authority}';
       }
     }
 
@@ -106,9 +185,12 @@ class JellyfinService {
 
   Future<JellyfinSession> refreshUser(JellyfinSession session) async {
     final uri = Uri.parse('${session.normalizedUrl}/Users/${session.userId}');
-    final resp = await _client
-        .get(uri, headers: _authHeaders(token: session.accessToken))
-        .timeout(const Duration(seconds: 10));
+    final resp = await _request(
+      'GET',
+      uri,
+      headers: _authHeaders(token: session.accessToken),
+      timeout: const Duration(seconds: 12),
+    );
     if (resp.statusCode != 200) return session;
     final user = jsonDecode(resp.body) as Map<String, dynamic>;
     return JellyfinSession(
@@ -124,9 +206,12 @@ class JellyfinService {
     final base = session.normalizedUrl;
     final headers = _authHeaders(token: session.accessToken);
 
-    final viewsResp = await _client
-        .get(Uri.parse('$base/Users/${session.userId}/Views'), headers: headers)
-        .timeout(const Duration(seconds: 12));
+    final viewsResp = await _request(
+      'GET',
+      Uri.parse('$base/Users/${session.userId}/Views'),
+      headers: headers,
+      timeout: const Duration(seconds: 15),
+    );
     if (viewsResp.statusCode != 200) {
       throw Exception('Failed to fetch views (${viewsResp.statusCode})');
     }
@@ -147,14 +232,14 @@ class JellyfinService {
     }
 
     final parentId = pjskView['Id'] as String;
-    final itemsResp = await _client
-        .get(
-          Uri.parse(
-            '$base/Users/${session.userId}/Items?ParentId=$parentId&Recursive=true&Fields=Path,MediaSources,MediaStreams,Overview,ParentId',
-          ),
-          headers: headers,
-        )
-        .timeout(const Duration(seconds: 15));
+    final itemsResp = await _request(
+      'GET',
+      Uri.parse(
+        '$base/Users/${session.userId}/Items?ParentId=$parentId&Recursive=true&Fields=Path,MediaSources,MediaStreams,Overview,ParentId',
+      ),
+      headers: headers,
+      timeout: const Duration(seconds: 20),
+    );
 
     if (itemsResp.statusCode != 200) {
       throw Exception('Failed to fetch library items (${itemsResp.statusCode})');
@@ -309,13 +394,16 @@ class JellyfinService {
   Future<String> fetchSubtitleRaw(JellyfinSession session, SubtitleTrackInfo track) async {
     final url =
         '${session.normalizedUrl}/Videos/${track.videoId}/${track.mediaSourceId}/Subtitles/${track.streamIndex}/Stream.ass';
-    final resp = await _client
-        .get(Uri.parse(url), headers: _authHeaders(token: session.accessToken))
-        .timeout(const Duration(seconds: 10));
+    final resp = await _request(
+      'GET',
+      Uri.parse(url),
+      headers: _authHeaders(token: session.accessToken),
+      timeout: const Duration(seconds: 15),
+    );
     if (resp.statusCode != 200) {
       throw Exception('Subtitle fetch failed (${resp.statusCode})');
     }
-    return utf8.decode(resp.bodyBytes);
+    return resp.body;
   }
 
   static PjskGroup? _inferGroupFromPath(String path) {
