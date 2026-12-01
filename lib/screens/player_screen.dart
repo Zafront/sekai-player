@@ -71,6 +71,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }));
     _subs.add(_player.stream.duration.listen((d) {
       if (mounted) setState(() => _duration = d);
+      _syncForegroundAudio(_isPlaying);
     }));
     _subs.add(_player.stream.playing.listen((playing) {
       if (mounted) setState(() => _isPlaying = playing);
@@ -91,12 +92,49 @@ class _PlayerScreenState extends State<PlayerScreen> {
       }
     }));
 
+    if (Platform.isAndroid) {
+      _nativeChannel.setMethodCallHandler(_handleNativeCall);
+    }
+
     _loadVersion(_currentVersion, isInitial: true);
     _scheduleHideControls();
   }
 
+  Future<void> _handleNativeCall(MethodCall call) async {
+    if (call.method != 'mediaAction') return;
+    final args = (call.arguments as Map<Object?, Object?>?) ?? const {};
+    final action = args['action'] as String?;
+    final posMs = (args['positionMs'] as num?)?.toInt();
+
+    switch (action) {
+      case 'play':
+        await _player.play();
+        break;
+      case 'pause':
+        await _player.pause();
+        break;
+      case 'togglePlayPause':
+        await _player.playOrPause();
+        break;
+      case 'rewind':
+        await _safeSeek(_position - const Duration(seconds: 10));
+        break;
+      case 'forward':
+        await _safeSeek(_position + const Duration(seconds: 10));
+        break;
+      case 'seekTo':
+        if (posMs != null) {
+          await _safeSeek(Duration(milliseconds: posMs));
+        }
+        break;
+    }
+  }
+
   @override
   void dispose() {
+    if (Platform.isAndroid) {
+      _nativeChannel.setMethodCallHandler(null);
+    }
     _hideTimer?.cancel();
     for (final s in _subs) {
       s.cancel();
@@ -113,14 +151,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Future<void> _syncForegroundAudio(bool playing) async {
     if (!Platform.isAndroid) return;
     try {
-      if (playing) {
-        await _nativeChannel.invokeMethod('startForegroundAudio', {
-          'title': widget.song.title,
-          'artist': widget.song.group.displayName,
-        });
-      } else {
-        await _nativeChannel.invokeMethod('stopForegroundAudio');
-      }
+      await _nativeChannel.invokeMethod('updateMediaNotification', {
+        'title': widget.song.title,
+        'artist': widget.song.producer != null && widget.song.producer!.isNotEmpty
+            ? '${widget.song.group.displayName} • ${widget.song.producer}'
+            : widget.song.group.displayName,
+        'coverUrl': widget.song.coverUrl,
+        'isPlaying': playing,
+        'positionMs': _position.inMilliseconds,
+        'durationMs': _duration.inMilliseconds,
+      });
     } catch (_) {}
   }
 
@@ -197,6 +237,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       await _player.seek(clamped);
       if (mounted) {
         _positionNotifier.value = clamped;
+        _syncForegroundAudio(_isPlaying);
         if (_playbackError != null) {
           setState(() => _playbackError = null);
         }
