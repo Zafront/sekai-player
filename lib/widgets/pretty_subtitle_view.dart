@@ -152,38 +152,51 @@ class _SegmentText extends StatelessWidget {
 
     if (isMultiSinger) {
       final colors = singers.map(CharacterColors.colorFor).toList();
-      final double strokeWidth = fontSize * 0.36;
+      final double strokeWidth = fontSize * 0.28;
+      final pad = EdgeInsets.symmetric(
+        horizontal: strokeWidth * 0.75,
+        vertical: strokeWidth * 0.55,
+      );
 
-      final strokeWidget = Text(
-        segment.text,
-        textAlign: TextAlign.center,
-        style: baseStyle.copyWith(
-          foreground: Paint()
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = strokeWidth
-            ..strokeJoin = StrokeJoin.round
-            ..strokeCap = StrokeCap.round
-            ..color = Colors.white,
+      final strokeWidget = Padding(
+        padding: pad,
+        child: Text(
+          segment.text,
+          textAlign: TextAlign.center,
+          style: baseStyle.copyWith(
+            foreground: Paint()
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = strokeWidth
+              ..strokeJoin = StrokeJoin.round
+              ..strokeCap = StrokeCap.round
+              ..isAntiAlias = true
+              ..color = Colors.white,
+          ),
         ),
       );
 
       return Stack(
         alignment: Alignment.center,
         children: [
-          // Soft dark drop-shadow behind the gradient outline for legibility
-          Text(
-            segment.text,
-            textAlign: TextAlign.center,
-            style: baseStyle.copyWith(
-              foreground: Paint()
-                ..style = PaintingStyle.stroke
-                ..strokeWidth = strokeWidth + 2.0
-                ..strokeJoin = StrokeJoin.round
-                ..strokeCap = StrokeCap.round
-                ..color = Colors.black.withValues(alpha: 0.55),
+          // Soft blurred dark halo behind the gradient outline for crisp contrast
+          Padding(
+            padding: pad,
+            child: Text(
+              segment.text,
+              textAlign: TextAlign.center,
+              style: baseStyle.copyWith(
+                foreground: Paint()
+                  ..style = PaintingStyle.stroke
+                  ..strokeWidth = strokeWidth + 2.2
+                  ..strokeJoin = StrokeJoin.round
+                  ..strokeCap = StrokeCap.round
+                  ..isAntiAlias = true
+                  ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.5)
+                  ..color = Colors.black.withValues(alpha: 0.65),
+              ),
             ),
           ),
-          // Gradient outline across the exact bounding box of the text
+          // Gradient outline with padding inside ShaderMask so edges never clip
           ShaderMask(
             blendMode: BlendMode.srcIn,
             shaderCallback: (bounds) => LinearGradient(
@@ -193,11 +206,14 @@ class _SegmentText extends StatelessWidget {
             ).createShader(bounds),
             child: strokeWidget,
           ),
-          // Solid inner fill
-          Text(
-            segment.text,
-            textAlign: TextAlign.center,
-            style: baseStyle.copyWith(color: fillColor),
+          // Solid inner fill aligned identically with the padded stroke
+          Padding(
+            padding: pad,
+            child: Text(
+              segment.text,
+              textAlign: TextAlign.center,
+              style: baseStyle.copyWith(color: fillColor),
+            ),
           ),
         ],
       );
