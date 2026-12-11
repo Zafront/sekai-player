@@ -230,7 +230,7 @@ class SettingsScreen extends StatelessWidget {
                       selected: state.defaultVersion == null,
                       onSelected: (_) => state.setDefaultVersion(null),
                     ),
-                    for (final v in SongVersion.values)
+                    for (final v in SongVersion.values.where((e) => e != SongVersion.alt))
                       ChoiceChip(
                         label: Text(_verLabel(s, v)),
                         selected: state.defaultVersion == v,
@@ -269,6 +269,8 @@ class SettingsScreen extends StatelessWidget {
         return s.versionOriginalMv;
       case SongVersion.none:
         return s.versionNone;
+      case SongVersion.alt:
+        return s.versionAlt;
     }
   }
 }

@@ -116,6 +116,13 @@ class AudioPlaybackService : Service() {
         return START_STICKY
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (!currentIsPlaying) {
+            stopSelf()
+        }
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
         mediaSession?.isActive = false
         mediaSession?.release()
@@ -134,8 +141,8 @@ class AudioPlaybackService : Service() {
         artExecutor.execute {
             try {
                 val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 8000
-                    readTimeout = 8000
+                    connectTimeout = 12000
+                    readTimeout = 12000
                     instanceFollowRedirects = true
                 }
                 if (conn.responseCode in 200..299) {

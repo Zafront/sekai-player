@@ -15,12 +15,14 @@ class PlayerScreen extends StatefulWidget {
   final AppState state;
   final SongItem song;
   final SongVersion initialVersion;
+  final VideoVariant? initialVariant;
 
   const PlayerScreen({
     super.key,
     required this.state,
     required this.song,
     required this.initialVersion,
+    this.initialVariant,
   });
 
   @override
@@ -49,6 +51,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Duration _duration = Duration.zero;
   bool _isPlaying = false;
   bool _isBuffering = true;
+  bool _isCompleted = false;
   double _volume = 100.0;
 
   final Map<String, ParsedSubtitle> _subCache = {};
@@ -74,8 +77,21 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _syncForegroundAudio(_isPlaying);
     }));
     _subs.add(_player.stream.playing.listen((playing) {
-      if (mounted) setState(() => _isPlaying = playing);
+      if (mounted) {
+        setState(() {
+          _isPlaying = playing;
+          if (playing) _isCompleted = false;
+        });
+      }
       _syncForegroundAudio(playing);
+    }));
+    _subs.add(_player.stream.completed.listen((completed) {
+      if (mounted) {
+        setState(() => _isCompleted = completed);
+      }
+      if (completed) {
+        _syncForegroundAudio(false);
+      }
     }));
     _subs.add(_player.stream.buffering.listen((b) {
       if (mounted) setState(() => _isBuffering = b);
@@ -96,8 +112,25 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _nativeChannel.setMethodCallHandler(_handleNativeCall);
     }
 
-    _loadVersion(_currentVersion, isInitial: true);
+    _loadVersion(_currentVersion, explicitVariant: widget.initialVariant, isInitial: true);
     _scheduleHideControls();
+  }
+
+  Future<void> _togglePlayPause() async {
+    try {
+      final nearEnd = _duration > Duration.zero &&
+          _position >= _duration - const Duration(milliseconds: 500);
+      if (_isCompleted || nearEnd) {
+        setState(() => _isCompleted = false);
+        await _player.seek(Duration.zero);
+        _positionNotifier.value = Duration.zero;
+        await _player.play();
+      } else {
+        await _player.playOrPause();
+      }
+    } catch (e) {
+      if (mounted) setState(() => _playbackError = '$e');
+    }
   }
 
   Future<void> _handleNativeCall(MethodCall call) async {
@@ -108,13 +141,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
     switch (action) {
       case 'play':
+        final nearEnd = _duration > Duration.zero &&
+            _position >= _duration - const Duration(milliseconds: 500);
+        if (_isCompleted || nearEnd) {
+          await _player.seek(Duration.zero);
+          _positionNotifier.value = Duration.zero;
+        }
         await _player.play();
         break;
       case 'pause':
         await _player.pause();
         break;
       case 'togglePlayPause':
-        await _player.playOrPause();
+        await _togglePlayPause();
         break;
       case 'rewind':
         await _safeSeek(_position - const Duration(seconds: 10));
@@ -251,9 +290,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
   }
 
-  Future<void> _loadVersion(SongVersion version, {bool isInitial = false}) async {
+  Future<void> _loadVersion(
+    SongVersion version, {
+    VideoVariant? explicitVariant,
+    bool isInitial = false,
+  }) async {
     if (_isSwitching) return;
-    final variant = widget.song.variantFor(version);
+    final variant = explicitVariant ??
+        widget.song.variantFor(
+          version,
+          extraLabel: version == SongVersion.alt ? _currentVariant?.extraLabel : null,
+        );
     if (variant == null) {
       setState(() => _playbackError = 'Version unavailable');
       return;
@@ -272,8 +319,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
         _currentVariant = variant;
         _duration = Duration.zero;
         _isScrubbing = false;
+        _isCompleted = false;
         _playbackError = null;
         _isBuffering = true;
+        _primarySub = null;
+        _secondarySub = null;
       });
       await _player.open(Media(variant.streamUrl), play: true);
       if (!mounted) return;
@@ -484,7 +534,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _openQualitySheet(AppStrings strings) {
-    final qualities = widget.song.qualitiesFor(_currentVersion);
+    final qualities = widget.song.qualitiesFor(
+      _currentVersion,
+      extraLabel: _currentVersion == SongVersion.alt ? _currentVariant?.extraLabel : null,
+    );
     if (qualities.isEmpty) return;
 
     showModalBottomSheet<void>(
@@ -692,8 +745,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
             _VersionSwitcherRow(
               song: widget.song,
               current: _currentVersion,
+              currentVariant: _currentVariant,
               strings: strings,
-              onSelect: (v) => _loadVersion(v),
+              onSelect: (v, {variant}) => _loadVersion(v, explicitVariant: variant),
             ),
 
             // Cover art + synced subtitles
@@ -840,13 +894,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                           child: IconButton(
                             iconSize: 34,
                             color: Colors.white,
-                            onPressed: () async {
-                              try {
-                                await _player.playOrPause();
-                              } catch (e) {
-                                if (mounted) setState(() => _playbackError = '$e');
-                              }
-                            },
+                            onPressed: _togglePlayPause,
                             icon: _isBuffering
                                 ? const SizedBox(
                                     width: 24,
@@ -980,7 +1028,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
                               ],
                             ),
                           ),
-                          if (widget.song.qualitiesFor(_currentVersion).isNotEmpty)
+                          if (widget.song
+                              .qualitiesFor(
+                                _currentVersion,
+                                extraLabel:
+                                    _currentVersion == SongVersion.alt ? _currentVariant?.extraLabel : null,
+                              )
+                              .isNotEmpty)
                             TextButton.icon(
                               onPressed: () {
                                 _scheduleHideControls();
@@ -1028,8 +1082,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       _VersionSwitcherRow(
                         song: widget.song,
                         current: _currentVersion,
+                        currentVariant: _currentVariant,
                         strings: strings,
-                        onSelect: (v) => _loadVersion(v),
+                        onSelect: (v, {variant}) => _loadVersion(v, explicitVariant: variant),
                       ),
 
                     const Spacer(),
@@ -1059,11 +1114,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                             iconSize: 36,
                             color: Colors.white,
                             onPressed: () async {
-                              try {
-                                await _player.playOrPause();
-                              } catch (e) {
-                                if (mounted) setState(() => _playbackError = '$e');
-                              }
+                              await _togglePlayPause();
                               _scheduleHideControls();
                             },
                             icon: Icon(
@@ -1169,12 +1220,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
 class _VersionSwitcherRow extends StatelessWidget {
   final SongItem song;
   final SongVersion current;
+  final VideoVariant? currentVariant;
   final AppStrings strings;
-  final ValueChanged<SongVersion> onSelect;
+  final void Function(SongVersion version, {VideoVariant? variant}) onSelect;
 
   const _VersionSwitcherRow({
     required this.song,
     required this.current,
+    this.currentVariant,
     required this.strings,
     required this.onSelect,
   });
@@ -1188,6 +1241,8 @@ class _VersionSwitcherRow extends StatelessWidget {
       (SongVersion.originalMv, strings.versionOriginalMv),
       (SongVersion.none, strings.versionNone),
     ];
+
+    final extras = song.distinctExtraVariants;
 
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
@@ -1212,6 +1267,40 @@ class _VersionSwitcherRow extends StatelessWidget {
                   fontWeight: FontWeight.w600,
                 ),
                 onSelected: song.hasVersion(ver) ? (_) => onSelect(ver) : null,
+              ),
+            ),
+          for (final altVar in extras)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: ChoiceChip(
+                avatar: Icon(
+                  Icons.live_tv_rounded,
+                  size: 15,
+                  color: (current == SongVersion.alt &&
+                          (currentVariant?.extraLabel ?? currentVariant?.name) ==
+                              (altVar.extraLabel ?? altVar.name))
+                      ? Colors.white
+                      : accent,
+                ),
+                label: Text(altVar.extraLabel ?? altVar.name),
+                selected: current == SongVersion.alt &&
+                    (currentVariant?.extraLabel ?? currentVariant?.name) ==
+                        (altVar.extraLabel ?? altVar.name),
+                selectedColor: accent.withValues(alpha: 0.35),
+                backgroundColor: Colors.white.withValues(alpha: 0.08),
+                side: BorderSide(
+                  color: (current == SongVersion.alt &&
+                          (currentVariant?.extraLabel ?? currentVariant?.name) ==
+                              (altVar.extraLabel ?? altVar.name))
+                      ? accent
+                      : Colors.white12,
+                ),
+                labelStyle: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+                onSelected: (_) => onSelect(SongVersion.alt, variant: altVar),
               ),
             ),
         ],

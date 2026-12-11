@@ -287,8 +287,9 @@ class JellyfinService {
       for (final vid in videos) {
         final vName = vid['Name'] as String? ?? '';
         final vPath = vid['Path'] as String? ?? '';
-        final version = _detectVersion(vName, vPath);
-        if (version == null) continue;
+        final detected = _detectVersion(vName, vPath);
+        final version = detected.version;
+        final extraLabel = detected.extraLabel;
 
         final vidId = vid['Id'] as String;
         final sources = (vid['MediaSources'] as List<dynamic>? ?? []).cast<Map<String, dynamic>>();
@@ -332,31 +333,39 @@ class JellyfinService {
                 height: qualityInfo.height,
                 streamUrl: '$base/Videos/$vidId/stream?static=true&api_key=${session.accessToken}',
                 subtitles: subs,
+                extraLabel: extraLabel,
               ),
             );
       }
 
       if (variants.isEmpty) continue;
 
-      // Sort each version's quality variants highest-first and share subtitles if a quality lacks its own .ass
+      // Sort each version's quality variants highest-first and share subtitles only within matching extraLabel
       for (final entry in variants.entries) {
         entry.value.sort((a, b) => b.height.compareTo(a.height));
-        final sharedSubs = entry.value.expand((v) => v.subtitles).toList();
-        if (sharedSubs.isNotEmpty) {
-          for (int i = 0; i < entry.value.length; i++) {
-            final v = entry.value[i];
-            if (v.subtitles.isEmpty) {
-              entry.value[i] = VideoVariant(
-                version: v.version,
-                itemId: v.itemId,
-                mediaSourceId: v.mediaSourceId,
-                name: v.name,
-                qualityLabel: v.qualityLabel,
-                height: v.height,
-                streamUrl: v.streamUrl,
-                subtitles: sharedSubs,
-              );
-            }
+        final Map<String, List<SubtitleTrackInfo>> subsByLabel = {};
+        for (final v in entry.value) {
+          if (v.subtitles.isNotEmpty) {
+            final key = v.extraLabel ?? '';
+            subsByLabel.putIfAbsent(key, () => []).addAll(v.subtitles);
+          }
+        }
+        for (int i = 0; i < entry.value.length; i++) {
+          final v = entry.value[i];
+          final key = v.extraLabel ?? '';
+          final sharedSubs = subsByLabel[key];
+          if (v.subtitles.isEmpty && sharedSubs != null && sharedSubs.isNotEmpty) {
+            entry.value[i] = VideoVariant(
+              version: v.version,
+              itemId: v.itemId,
+              mediaSourceId: v.mediaSourceId,
+              name: v.name,
+              qualityLabel: v.qualityLabel,
+              height: v.height,
+              streamUrl: v.streamUrl,
+              subtitles: sharedSubs,
+              extraLabel: v.extraLabel,
+            );
           }
         }
       }
@@ -416,14 +425,30 @@ class JellyfinService {
     return null;
   }
 
-  static SongVersion? _detectVersion(String name, String path) {
+  static ({SongVersion version, String? extraLabel}) _detectVersion(String name, String path) {
     final combined = '$name $path'.toLowerCase();
-    if (combined.contains('3dmv') || combined.contains('3mv')) return SongVersion.mv3d;
-    if (combined.contains('2dmv') || combined.contains('2mv')) return SongVersion.mv2d;
-    if (combined.contains('originalmv') || combined.contains('original mv')) {
-      return SongVersion.originalMv;
+    if (combined.contains('3dmv') || combined.contains('3mv')) {
+      return (version: SongVersion.mv3d, extraLabel: null);
     }
-    return SongVersion.mv2d;
+    if (combined.contains('2dmv') || combined.contains('2mv')) {
+      return (version: SongVersion.mv2d, extraLabel: null);
+    }
+    if (combined.contains('originalmv') || combined.contains('original mv')) {
+      return (version: SongVersion.originalMv, extraLabel: null);
+    }
+
+    // Extract clean label inside parentheses, e.g. "Lavie (Connect Live - Mizuki & Airi)"
+    final match = RegExp(r'\(([^)]+)\)').firstMatch(name);
+    if (match != null) {
+      final label = match
+          .group(1)!
+          .replaceAll(RegExp(r'\[\d+p\]|\[4k\]', caseSensitive: false), '')
+          .trim();
+      if (label.isNotEmpty) {
+        return (version: SongVersion.alt, extraLabel: label);
+      }
+    }
+    return (version: SongVersion.mv2d, extraLabel: null);
   }
 
   static ({String label, int height}) _detectQuality(String name, String path, int streamHeight) {

@@ -168,6 +168,7 @@ enum SongVersion {
   mv2d,
   originalMv,
   none,
+  alt,
 }
 
 enum SubtitleLanguage {
@@ -208,6 +209,7 @@ class VideoVariant {
   final int height;
   final String streamUrl;
   final List<SubtitleTrackInfo> subtitles;
+  final String? extraLabel;
 
   const VideoVariant({
     required this.version,
@@ -218,6 +220,7 @@ class VideoVariant {
     required this.height,
     required this.streamUrl,
     required this.subtitles,
+    this.extraLabel,
   });
 
   SubtitleTrackInfo? trackFor(SubtitleLanguage lang) {
@@ -249,19 +252,42 @@ class SongItem {
     this.defaultOutline = 'black',
   });
 
-  List<VideoVariant> qualitiesFor(SongVersion v) {
+  List<VideoVariant> get extraVariants => variants[SongVersion.alt] ?? const [];
+
+  /// Returns distinct extra/live variants (one representative per extraLabel, highest quality first).
+  List<VideoVariant> get distinctExtraVariants {
+    final seen = <String>{};
+    final out = <VideoVariant>[];
+    for (final v in extraVariants) {
+      final key = v.extraLabel ?? v.name;
+      if (seen.add(key)) out.add(v);
+    }
+    return out;
+  }
+
+  List<VideoVariant> qualitiesFor(SongVersion v, {String? extraLabel}) {
     if (v == SongVersion.none) {
       return variants[SongVersion.mv2d] ??
           variants[SongVersion.originalMv] ??
           variants[SongVersion.mv3d] ??
+          variants[SongVersion.alt] ??
           const [];
     }
-    return variants[v] ?? const [];
+    final list = variants[v] ?? const [];
+    if (v == SongVersion.alt && extraLabel != null) {
+      return list.where((item) => (item.extraLabel ?? item.name) == extraLabel).toList();
+    }
+    return list;
   }
 
-  VideoVariant? variantFor(SongVersion v, {String? qualityLabel}) {
-    final list = qualitiesFor(v);
+  VideoVariant? variantFor(SongVersion v, {String? qualityLabel, String? itemId, String? extraLabel}) {
+    final list = qualitiesFor(v, extraLabel: extraLabel);
     if (list.isEmpty) return null;
+    if (itemId != null) {
+      for (final item in list) {
+        if (item.itemId == itemId) return item;
+      }
+    }
     if (qualityLabel != null) {
       for (final item in list) {
         if (item.qualityLabel == qualityLabel) return item;

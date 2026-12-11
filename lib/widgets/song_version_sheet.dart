@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 import '../l10n/app_strings.dart';
 import '../models/pjsk_data.dart';
 
+typedef VersionSelectionCallback = void Function(SongVersion version, {VideoVariant? variant});
+
 class SongVersionSheet extends StatelessWidget {
   final SongItem song;
   final AppStrings strings;
-  final ValueChanged<SongVersion> onSelectVersion;
+  final VersionSelectionCallback onSelectVersion;
 
   const SongVersionSheet({
     super.key,
@@ -179,6 +181,57 @@ class SongVersionSheet extends StatelessWidget {
                 ),
               ],
             ),
+            if (song.distinctExtraVariants.isNotEmpty) ...[
+              const SizedBox(height: 16),
+              Text(
+                strings.extrasSectionLabel.toUpperCase(),
+                style: const TextStyle(
+                  color: Colors.white54,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 1.1,
+                ),
+              ),
+              const SizedBox(height: 8),
+              for (final altVar in song.distinctExtraVariants)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Material(
+                    color: accent.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(14),
+                    child: InkWell(
+                      onTap: () => onSelectVersion(SongVersion.alt, variant: altVar),
+                      borderRadius: BorderRadius.circular(14),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: accent.withValues(alpha: 0.45)),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(Icons.live_tv_rounded, color: accent, size: 20),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                altVar.extraLabel ?? altVar.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            Icon(Icons.play_arrow_rounded, color: accent),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
           ],
           ),
         ),

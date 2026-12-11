@@ -27,7 +27,7 @@ void openSongWithVersionPicker(BuildContext context, AppState state, SongItem so
       return SongVersionSheet(
         song: song,
         strings: state.strings,
-        onSelectVersion: (version) {
+        onSelectVersion: (version, {variant}) {
           Navigator.of(sheetCtx).pop();
           Navigator.of(context).push(
             MaterialPageRoute(
@@ -35,6 +35,7 @@ void openSongWithVersionPicker(BuildContext context, AppState state, SongItem so
                 state: state,
                 song: song,
                 initialVersion: version,
+                initialVariant: variant,
               ),
             ),
           );

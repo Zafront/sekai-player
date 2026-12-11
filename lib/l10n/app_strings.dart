@@ -45,6 +45,9 @@ class AppStrings {
   String get version2mv => '2MV';
   String get versionOriginalMv => 'OriginalMV';
   String get versionNone => 'None';
+  String get versionAlt => 'Extra';
+  String get extrasSectionLabel =>
+      isEs ? 'Versiones alternativas / Live' : 'Alternative / Live versions';
   String get version3mvSub => isEs ? 'Concierto 3DMV' : '3DMV Concert';
   String get version2mvSub => isEs ? 'Vídeo 2DMV' : '2DMV Video';
   String get versionOrigSub => isEs ? 'MV Original' : 'Original MV';

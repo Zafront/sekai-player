@@ -36,12 +36,14 @@ class _HomeScreenState extends State<HomeScreen> {
     }
     final avatarUrl = session.avatarUrl;
 
-    final filteredSongs = _query.trim().isEmpty
+    final q = _query.trim().toLowerCase();
+    final filteredSongs = q.isEmpty
         ? <SongItem>[]
         : state.allSongs
             .where((s) =>
-                s.title.toLowerCase().contains(_query.trim().toLowerCase()) ||
-                (s.producer?.toLowerCase().contains(_query.trim().toLowerCase()) ?? false))
+                s.title.toLowerCase().contains(q) ||
+                (s.producer?.toLowerCase().contains(q) ?? false) ||
+                s.singers.any((ch) => ch.toLowerCase().contains(q)))
             .toList();
 
     return Scaffold(

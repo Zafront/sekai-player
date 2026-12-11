@@ -72,6 +72,29 @@ void main() {
       subtitles: [],
     );
 
+    const vAlt = VideoVariant(
+      version: SongVersion.alt,
+      itemId: 'alt-1',
+      mediaSourceId: 'alt-1',
+      name: 'Lavie (Connect Live - Mizuki & Airi)',
+      qualityLabel: '1080p',
+      height: 1080,
+      streamUrl: 'http://example/alt1',
+      subtitles: [],
+      extraLabel: 'Connect Live - Mizuki & Airi',
+    );
+    const vAlt720 = VideoVariant(
+      version: SongVersion.alt,
+      itemId: 'alt-2',
+      mediaSourceId: 'alt-2',
+      name: 'Lavie (Connect Live - Mizuki & Airi) [720p]',
+      qualityLabel: '720p',
+      height: 720,
+      streamUrl: 'http://example/alt2',
+      subtitles: [],
+      extraLabel: 'Connect Live - Mizuki & Airi',
+    );
+
     final song = SongItem(
       folderId: 'f1',
       title: 'Confession',
@@ -80,12 +103,20 @@ void main() {
       variants: {
         SongVersion.mv3d: [v3d1080, v3d720],
         SongVersion.mv2d: [v2d1080],
+        SongVersion.alt: [vAlt, vAlt720],
       },
     );
 
     expect(song.variantFor(SongVersion.none)?.itemId, '2d-1080');
     expect(song.variantFor(SongVersion.mv3d)?.qualityLabel, '1080p');
     expect(song.variantFor(SongVersion.mv3d, qualityLabel: '720p')?.itemId, '3d-720');
+    expect(song.distinctExtraVariants.length, 1);
+    expect(song.distinctExtraVariants.first.extraLabel, 'Connect Live - Mizuki & Airi');
+    expect(
+      song.qualitiesFor(SongVersion.alt, extraLabel: 'Connect Live - Mizuki & Airi').length,
+      2,
+    );
+    expect(song.variantFor(SongVersion.alt, itemId: 'alt-2')?.qualityLabel, '720p');
   });
 
   testWidgets('PrettySubtitleView renders normal mode cleanly', (WidgetTester tester) async {
